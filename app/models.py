@@ -40,6 +40,7 @@ class ClueType(str, enum.Enum):
     QUICK_TRAINING = "疑似速成班培训"
     UNLICENSED_STAFF = "无证人员上岗"
     FALSE_ADVERTISEMENT = "广告虚假宣传"
+    OVER_RANGE_PRACTICE = "超范围执业"
 
 
 class ClueStatus(str, enum.Enum):

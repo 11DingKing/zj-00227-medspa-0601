@@ -10,6 +10,7 @@ from ..models import (
     ViolationClue, ClueStatus, ComplianceScore, ComplianceGrade
 )
 from .. import schemas
+from ..compliance_utils import count_unlicensed_practitioners
 
 router = APIRouter()
 
@@ -54,16 +55,7 @@ def stats_by_institution(
             Practitioner.institution_id == inst.id
         ).count()
 
-        unlicensed_count = 0
-        if total_practitioners > 0:
-            for p in db.query(Practitioner).filter(Practitioner.institution_id == inst.id).all():
-                has_practice = db.query(PractitionerQualification).filter(
-                    PractitionerQualification.practitioner_id == p.id,
-                    PractitionerQualification.qualification_type == QualificationType.PRACTICE,
-                    PractitionerQualification.is_valid == True
-                ).first()
-                if not has_practice:
-                    unlicensed_count += 1
+        unlicensed_count, _ = count_unlicensed_practitioners(db, inst.id)
 
         unlicensed_ratio = round(unlicensed_count / total_practitioners, 4) if total_practitioners > 0 else 0.0
 
@@ -188,16 +180,7 @@ def list_problem_institutions(
             Practitioner.institution_id == inst.id
         ).count()
 
-        unlicensed_count = 0
-        if total_practitioners > 0:
-            for p in db.query(Practitioner).filter(Practitioner.institution_id == inst.id).all():
-                has_practice = db.query(PractitionerQualification).filter(
-                    PractitionerQualification.practitioner_id == p.id,
-                    PractitionerQualification.qualification_type == QualificationType.PRACTICE,
-                    PractitionerQualification.is_valid == True
-                ).first()
-                if not has_practice:
-                    unlicensed_count += 1
+        unlicensed_count, _ = count_unlicensed_practitioners(db, inst.id)
 
         unlicensed_ratio = round(unlicensed_count / total_practitioners, 4) if total_practitioners > 0 else 0.0
 
@@ -257,15 +240,9 @@ def get_overall_summary(db: Session = Depends(get_db)):
         ActualProcedureRecord.is_over_range == True
     ).count()
 
-    unlicensed_practitioners = 0
-    for p in db.query(Practitioner).all():
-        has_practice = db.query(PractitionerQualification).filter(
-            PractitionerQualification.practitioner_id == p.id,
-            PractitionerQualification.qualification_type == QualificationType.PRACTICE,
-            PractitionerQualification.is_valid == True
-        ).first()
-        if not has_practice:
-            unlicensed_practitioners += 1
+    unlicensed_practitioners, total_practitioners_all = count_unlicensed_practitioners(db)
+
+    total_practitioners = total_practitioners_all if total_practitioners_all > 0 else db.query(Practitioner).count()
 
     compliance_distribution = []
     compliance_summary = None
@@ -384,19 +361,8 @@ def stats_by_compliance_grade(db: Session = Depends(get_db)):
 
         unlicensed_ratios = []
         for inst_id in institution_ids:
-            total_prac = db.query(Practitioner).filter(
-                Practitioner.institution_id == inst_id
-            ).count()
+            unlicensed_count, total_prac = count_unlicensed_practitioners(db, inst_id)
             if total_prac > 0:
-                unlicensed_count = 0
-                for p in db.query(Practitioner).filter(Practitioner.institution_id == inst_id).all():
-                    has_practice = db.query(PractitionerQualification).filter(
-                        PractitionerQualification.practitioner_id == p.id,
-                        PractitionerQualification.qualification_type == QualificationType.PRACTICE,
-                        PractitionerQualification.is_valid == True
-                    ).first()
-                    if not has_practice:
-                        unlicensed_count += 1
                 unlicensed_ratios.append(unlicensed_count / total_prac)
 
         avg_unlicensed = round(sum(unlicensed_ratios) / len(unlicensed_ratios), 4) if unlicensed_ratios else 0.0

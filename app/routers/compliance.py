@@ -8,9 +8,18 @@ from ..models import (
     Institution, InstitutionLicense, Practitioner, PractitionerQualification,
     QualificationType, InstitutionAuthorizedProcedure,
     PractitionerAuthorizedProcedure, Procedure, ActualProcedureRecord,
-    ViolationClue, ClueStatus
+    ViolationClue, ClueStatus, ClueType
 )
 from .. import schemas
+from ..compliance_utils import (
+    check_institution_license_valid,
+    check_practitioner_qualification_valid,
+    check_practitioner_core_qualifications,
+    judge_over_range_practice,
+    count_unlicensed_practitioners,
+    create_over_range_clue,
+    recalculate_all_over_range_records
+)
 
 router = APIRouter()
 
@@ -21,17 +30,7 @@ def check_institution_compliance(institution_id: int, db: Session = Depends(get_
     if not institution:
         raise HTTPException(status_code=404, detail="机构不存在")
 
-    valid_license = db.query(InstitutionLicense).filter(
-        InstitutionLicense.institution_id == institution_id,
-        InstitutionLicense.is_valid == True
-    ).first()
-
-    license_detail = None
-    if valid_license:
-        license_detail = f"许可证号: {valid_license.license_number}, 有效期至: {valid_license.valid_until}"
-        if valid_license.valid_until and valid_license.valid_until < date.today():
-            valid_license = None
-            license_detail = "许可证已过期"
+    has_valid_license, license_detail, _ = check_institution_license_valid(db, institution_id)
 
     authorized_count = db.query(InstitutionAuthorizedProcedure).filter(
         InstitutionAuthorizedProcedure.institution_id == institution_id
@@ -43,19 +42,7 @@ def check_institution_compliance(institution_id: int, db: Session = Depends(get_
 
     over_range_count = sum(1 for r in actual_records if r.is_over_range)
 
-    total_practitioners = db.query(Practitioner).filter(
-        Practitioner.institution_id == institution_id
-    ).count()
-
-    unlicensed_count = 0
-    for p in db.query(Practitioner).filter(Practitioner.institution_id == institution_id).all():
-        has_practice = db.query(PractitionerQualification).filter(
-            PractitionerQualification.practitioner_id == p.id,
-            PractitionerQualification.qualification_type == QualificationType.PRACTICE,
-            PractitionerQualification.is_valid == True
-        ).first()
-        if not has_practice:
-            unlicensed_count += 1
+    unlicensed_count, total_practitioners = count_unlicensed_practitioners(db, institution_id)
 
     clues_count = db.query(ViolationClue).filter(
         ViolationClue.institution_id == institution_id
@@ -69,7 +56,7 @@ def check_institution_compliance(institution_id: int, db: Session = Depends(get_
     return schemas.InstitutionComplianceCheck(
         institution_id=institution.id,
         institution_name=institution.name,
-        has_valid_license=valid_license is not None,
+        has_valid_license=has_valid_license,
         license_detail=license_detail,
         authorized_procedure_count=authorized_count,
         actual_procedure_count=len(actual_records),
@@ -87,23 +74,15 @@ def check_practitioner_compliance(practitioner_id: int, db: Session = Depends(ge
     if not practitioner:
         raise HTTPException(status_code=404, detail="人员不存在")
 
-    has_doctor = db.query(PractitionerQualification).filter(
-        PractitionerQualification.practitioner_id == practitioner_id,
-        PractitionerQualification.qualification_type == QualificationType.DOCTOR,
-        PractitionerQualification.is_valid == True
-    ).first() is not None
-
-    has_practice = db.query(PractitionerQualification).filter(
-        PractitionerQualification.practitioner_id == practitioner_id,
-        PractitionerQualification.qualification_type == QualificationType.PRACTICE,
-        PractitionerQualification.is_valid == True
-    ).first() is not None
-
-    has_cosmetology = db.query(PractitionerQualification).filter(
-        PractitionerQualification.practitioner_id == practitioner_id,
-        PractitionerQualification.qualification_type == QualificationType.COSMETOLOGY,
-        PractitionerQualification.is_valid == True
-    ).first() is not None
+    has_doctor, _ = check_practitioner_qualification_valid(
+        db, practitioner_id, QualificationType.DOCTOR
+    )
+    has_practice, _ = check_practitioner_qualification_valid(
+        db, practitioner_id, QualificationType.PRACTICE
+    )
+    has_cosmetology, _ = check_practitioner_qualification_valid(
+        db, practitioner_id, QualificationType.COSMETOLOGY
+    )
 
     authorized_procs = db.query(PractitionerAuthorizedProcedure).filter(
         PractitionerAuthorizedProcedure.practitioner_id == practitioner_id
@@ -120,7 +99,8 @@ def check_practitioner_compliance(practitioner_id: int, db: Session = Depends(ge
         if r.is_over_range and r.procedure
     ]))
 
-    is_unlicensed = not (has_doctor and has_practice)
+    core_issues = check_practitioner_core_qualifications(db, practitioner_id)
+    is_unlicensed = len(core_issues) > 0
 
     return schemas.PractitionerComplianceCheck(
         practitioner_id=practitioner.id,
@@ -158,33 +138,37 @@ def record_actual_procedure(
     if not procedure:
         raise HTTPException(status_code=404, detail="项目不存在")
 
-    is_over_range = False
-    over_range_details = []
-
-    inst_authorized = db.query(InstitutionAuthorizedProcedure).filter(
-        InstitutionAuthorizedProcedure.institution_id == record_data.institution_id,
-        InstitutionAuthorizedProcedure.procedure_id == record_data.procedure_id
-    ).first()
-    if not inst_authorized:
-        is_over_range = True
-        over_range_details.append("机构未获得该项目授权")
-
-    prac_authorized = db.query(PractitionerAuthorizedProcedure).filter(
-        PractitionerAuthorizedProcedure.practitioner_id == record_data.practitioner_id,
-        PractitionerAuthorizedProcedure.procedure_id == record_data.procedure_id
-    ).first()
-    if not prac_authorized:
-        is_over_range = True
-        over_range_details.append("人员未获得该项目授权")
+    is_over_range, over_range_issues = judge_over_range_practice(
+        db,
+        record_data.institution_id,
+        record_data.practitioner_id,
+        record_data.procedure_id,
+        record_data.procedure_date
+    )
+    over_range_details = "; ".join(over_range_issues) if over_range_issues else None
 
     db_record = ActualProcedureRecord(
         **record_data.model_dump(),
         is_over_range=is_over_range,
-        over_range_detail="; ".join(over_range_details) if over_range_details else None
+        over_range_detail=over_range_details
     )
     db.add(db_record)
     db.commit()
     db.refresh(db_record)
+
+    if is_over_range:
+        try:
+            create_over_range_clue(
+                db,
+                record_data.institution_id,
+                record_data.practitioner_id,
+                record_data.procedure_id,
+                db_record.id,
+                over_range_issues
+            )
+        except Exception:
+            db.rollback()
+
     return db_record
 
 
@@ -211,3 +195,43 @@ def list_institution_over_range(institution_id: int, db: Session = Depends(get_d
         ActualProcedureRecord.institution_id == institution_id,
         ActualProcedureRecord.is_over_range == True
     ).all()
+
+
+@router.post("/recalculate", tags=["超范围执业重算"])
+def recalculate_over_range(db: Session = Depends(get_db)):
+    result = recalculate_all_over_range_records(db)
+    return {
+        "message": "超范围执业判定重算完成",
+        "detail": result
+    }
+
+
+@router.get("/check/single", tags=["超范围执业校验"])
+def check_single_over_range(
+    institution_id: int,
+    practitioner_id: int,
+    procedure_id: int,
+    procedure_date: date = None,
+    db: Session = Depends(get_db)
+):
+    institution = db.query(Institution).filter(Institution.id == institution_id).first()
+    if not institution:
+        raise HTTPException(status_code=404, detail="机构不存在")
+    practitioner = db.query(Practitioner).filter(Practitioner.id == practitioner_id).first()
+    if not practitioner:
+        raise HTTPException(status_code=404, detail="人员不存在")
+    procedure = db.query(Procedure).filter(Procedure.id == procedure_id).first()
+    if not procedure:
+        raise HTTPException(status_code=404, detail="项目不存在")
+
+    is_over_range, issues = judge_over_range_practice(
+        db, institution_id, practitioner_id, procedure_id, procedure_date
+    )
+    return {
+        "institution_name": institution.name,
+        "practitioner_name": practitioner.name,
+        "procedure_name": procedure.name,
+        "procedure_date": procedure_date or date.today(),
+        "is_over_range": is_over_range,
+        "issues": issues
+    }

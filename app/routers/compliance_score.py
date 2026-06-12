@@ -14,6 +14,10 @@ from ..models import (
     SupervisionPlan, PlanStatus, CluePriority
 )
 from .. import schemas
+from ..compliance_utils import (
+    check_institution_license_valid,
+    count_unlicensed_practitioners
+)
 
 router = APIRouter()
 
@@ -77,29 +81,18 @@ def calculate_compliance_score(
     deductions: List[schemas.ScoreDeduction] = []
     scores = {item: max_score for item, max_score in MAX_SCORES.items()}
 
-    valid_license = db.query(InstitutionLicense).filter(
-        InstitutionLicense.institution_id == institution_id,
-        InstitutionLicense.is_valid == True
-    ).first()
-    if not valid_license:
+    has_valid_license, license_msg, valid_license = check_institution_license_valid(
+        db, institution_id
+    )
+    if not has_valid_license:
         scores[ScoreItem.LICENSE_VALID] = 0.0
         deductions.append(schemas.ScoreDeduction(
             item=ScoreItem.LICENSE_VALID,
             max_score=MAX_SCORES[ScoreItem.LICENSE_VALID],
             actual_score=0.0,
             deduction=MAX_SCORES[ScoreItem.LICENSE_VALID],
-            reason="无有效医疗机构执业许可证或许可证已过期"
+            reason=license_msg or "无有效医疗机构执业许可证或许可证已过期"
         ))
-    else:
-        if valid_license.valid_until and valid_license.valid_until < date.today():
-            scores[ScoreItem.LICENSE_VALID] = 0.0
-            deductions.append(schemas.ScoreDeduction(
-                item=ScoreItem.LICENSE_VALID,
-                max_score=MAX_SCORES[ScoreItem.LICENSE_VALID],
-                actual_score=0.0,
-                deduction=MAX_SCORES[ScoreItem.LICENSE_VALID],
-                reason="医疗机构执业许可证已过期"
-            ))
 
     if valid_license and valid_license.is_valid:
         if not valid_license.approved_surgeries:
@@ -140,19 +133,9 @@ def calculate_compliance_score(
                 reason=f"存在 {over_range_count} 条超范围执业记录，占比 {over_range_ratio:.1%}"
             ))
 
-    total_practitioners = db.query(Practitioner).filter(
-        Practitioner.institution_id == institution_id
-    ).count()
-    unlicensed_count = 0
-    if total_practitioners > 0:
-        for p in db.query(Practitioner).filter(Practitioner.institution_id == institution_id).all():
-            has_practice = db.query(PractitionerQualification).filter(
-                PractitionerQualification.practitioner_id == p.id,
-                PractitionerQualification.qualification_type == QualificationType.PRACTICE,
-                PractitionerQualification.is_valid == True
-            ).first()
-            if not has_practice:
-                unlicensed_count += 1
+    unlicensed_count, total_practitioners = count_unlicensed_practitioners(
+        db, institution_id
+    )
 
     if total_practitioners > 0:
         unlicensed_ratio = unlicensed_count / total_practitioners
