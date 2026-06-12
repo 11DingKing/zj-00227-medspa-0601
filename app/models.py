@@ -55,6 +55,37 @@ class CluePriority(str, enum.Enum):
     LOW = "低"
 
 
+class ComplianceGrade(str, enum.Enum):
+    EXCELLENT = "A"
+    GOOD = "B"
+    FAIR = "C"
+    POOR = "D"
+
+
+class ScoreItem(str, enum.Enum):
+    LICENSE_VALID = "许可证有效性"
+    LICENSE_COMPLETE = "许可证完整性"
+    NO_OVER_RANGE = "无超范围执业"
+    ALL_STAFF_LICENSED = "从业人员全部持证"
+    NO_QUICK_TRAINING = "无速成班线索"
+    NO_FALSE_ADVERTISEMENT = "无虚假宣传线索"
+    NO_VERIFIED_VIOLATION = "无已核实违规记录"
+
+
+class InspectionFrequency(str, enum.Enum):
+    QUARTERLY = "每季度一次"
+    BIANNUAL = "每半年一次"
+    ANNUAL = "每年一次"
+    EXTENDED = "每两年一次"
+
+
+class PlanStatus(str, enum.Enum):
+    PENDING = "待执行"
+    IN_PROGRESS = "进行中"
+    COMPLETED = "已完成"
+    CANCELLED = "已取消"
+
+
 class Institution(Base):
     __tablename__ = "institutions"
 
@@ -75,6 +106,8 @@ class Institution(Base):
     practitioners = relationship("Practitioner", back_populates="institution")
     actual_procedure_records = relationship("ActualProcedureRecord", back_populates="institution")
     clues = relationship("ViolationClue", back_populates="institution")
+    compliance_scores = relationship("ComplianceScore", back_populates="institution", cascade="all, delete-orphan")
+    supervision_plans = relationship("SupervisionPlan", back_populates="institution", cascade="all, delete-orphan")
 
 
 class InstitutionLicense(Base):
@@ -230,3 +263,51 @@ class InspectionRecord(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
     clue = relationship("ViolationClue", back_populates="inspection_records")
+
+
+class ComplianceScore(Base):
+    __tablename__ = "compliance_scores"
+
+    id = Column(Integer, primary_key=True, index=True)
+    institution_id = Column(Integer, ForeignKey("institutions.id"), nullable=False)
+    total_score = Column(Float, nullable=False, default=100.0)
+    grade = Column(Enum(ComplianceGrade), nullable=False)
+    license_valid_score = Column(Float, default=15.0)
+    license_complete_score = Column(Float, default=10.0)
+    no_over_range_score = Column(Float, default=20.0)
+    all_staff_licensed_score = Column(Float, default=20.0)
+    no_quick_training_score = Column(Float, default=15.0)
+    no_false_advertisement_score = Column(Float, default=10.0)
+    no_verified_violation_score = Column(Float, default=10.0)
+    deduction_details = Column(Text)
+    inspection_frequency = Column(Enum(InspectionFrequency), nullable=False)
+    scored_at = Column(DateTime, default=datetime.utcnow)
+    scoring_period = Column(String(50))
+    remark = Column(String(500))
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    institution = relationship("Institution", back_populates="compliance_scores")
+    supervision_plans = relationship("SupervisionPlan", back_populates="compliance_score", cascade="all, delete-orphan")
+
+
+class SupervisionPlan(Base):
+    __tablename__ = "supervision_plans"
+
+    id = Column(Integer, primary_key=True, index=True)
+    compliance_score_id = Column(Integer, ForeignKey("compliance_scores.id"), nullable=False)
+    institution_id = Column(Integer, ForeignKey("institutions.id"), nullable=False)
+    plan_title = Column(String(300), nullable=False)
+    plan_content = Column(Text, nullable=False)
+    planned_date = Column(Date, nullable=False)
+    inspector = Column(String(100))
+    status = Column(Enum(PlanStatus), default=PlanStatus.PENDING)
+    priority = Column(Enum(CluePriority), default=CluePriority.MEDIUM)
+    focus_areas = Column(Text)
+    actual_inspection_date = Column(Date)
+    result = Column(Text)
+    created_at = Column(DateTime, default=datetime.utcnow)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+    compliance_score = relationship("ComplianceScore", back_populates="supervision_plans")
+    institution = relationship("Institution", back_populates="supervision_plans")

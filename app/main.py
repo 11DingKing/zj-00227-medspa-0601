@@ -4,7 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from .database import engine, Base
 from .routers import (
     institutions, practitioners, procedures,
-    compliance, clues, stats
+    compliance, clues, stats, compliance_score
 )
 
 Base.metadata.create_all(bind=engine)
@@ -29,6 +29,7 @@ app.include_router(procedures.router, prefix="/api/procedures", tags=["医美项
 app.include_router(compliance.router, prefix="/api/compliance", tags=["合规核验"])
 app.include_router(clues.router, prefix="/api/clues", tags=["违规线索管理"])
 app.include_router(stats.router, prefix="/api/stats", tags=["统计分析"])
+app.include_router(compliance_score.router, prefix="/api/compliance-score", tags=["机构合规评分与监管计划"])
 
 
 @app.get("/api/health", tags=["系统"])

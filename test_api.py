@@ -136,13 +136,22 @@ def test_stats():
     print(f"    无证执业占比: {data['practitioners']['unlicensed_ratio']:.1%}")
     print(f"    超范围执业占比: {data['procedures']['over_range_ratio']:.1%}")
     print(f"    已核实违规: {data['clues']['verified_violations']} 条")
+    if data.get('compliance'):
+        comp = data['compliance']
+        print(f"    合规评分: 已评分 {comp['total_scored']} 家, 平均分 {comp['avg_score']}, 高风险 {comp['high_risk_count']} 家")
 
     response = client.get("/api/stats/by-institution")
     assert response.status_code == 200
     data = response.json()
-    print(f"✓ 按机构统计接口正常，共 {len(data)} 条")
+    print(f"✓ 按机构统计接口正常（含合规等级），共 {len(data)} 条")
     for d in data[:3]:
-        print(f"    - {d['institution_name']}: 风险分 {d['risk_score']}, 违规 {d['verified_violations']}, 无证占比 {d['unlicensed_ratio']:.1%}")
+        grade_info = f", 合规等级: {d.get('compliance_grade', 'N/A')}" if d.get('compliance_grade') else ""
+        print(f"    - {d['institution_name']}: 风险分 {d['risk_score']}, 违规 {d['verified_violations']}{grade_info}")
+
+    response = client.get("/api/stats/by-institution?grade=D")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 按合规等级筛选机构正常，不合格机构共 {len(data)} 家")
 
     response = client.get("/api/stats/by-category")
     assert response.status_code == 200
@@ -152,12 +161,107 @@ def test_stats():
         if d['total_actual'] > 0:
             print(f"    - {d['category']}: 实际 {d['total_actual']}, 超范围 {d['over_range_count']}, 占比 {d['over_range_ratio']:.1%}")
 
+    response = client.get("/api/stats/by-category-with-grade")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 按项目类别+合规等级统计接口正常，共 {len(data)} 类")
+
+    response = client.get("/api/stats/by-compliance-grade")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 按合规等级统计接口正常，共 {len(data)} 个等级")
+    for d in data:
+        if d['institution_count'] > 0:
+            print(f"    - {d['grade']}: {d['institution_count']} 家, 平均分 {d['avg_score']}, 违规 {d['total_verified_violations']} 条")
+
     response = client.get("/api/stats/problem-institutions")
     assert response.status_code == 200
     data = response.json()
     print(f"✓ 问题机构列表接口正常，共 {len(data)} 家问题机构")
     for d in data:
         print(f"    - {d['institution_name']}: {d['risk_level']}, 核实违规 {d['verified_violations']} 条, 超范围 {d['over_range_count']} 项")
+
+
+def test_compliance_score():
+    insts = client.get("/api/institutions/").json()
+    first_inst_id = insts[0]['id']
+
+    response = client.post(f"/api/compliance-score/calculate/{first_inst_id}")
+    assert response.status_code == 200
+    data = response.json()
+    inst_name = data.get('institution', {}).get('name', '未知')
+    print(f"✓ 单机构评分计算接口正常: {inst_name}")
+    print(f"    总分: {data['total_score']}, 等级: {data['grade']}, 检查频率: {data['inspection_frequency']}")
+    if data.get('deduction_list'):
+        for d in data['deduction_list']:
+            print(f"    扣分项: {d['item']} -{d['deduction']}分 - {d['reason']}")
+
+    response = client.get(f"/api/compliance-score/institution/{first_inst_id}/latest")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 机构最新评分查询接口正常: {data['total_score']}分 ({data['grade']})")
+
+    response = client.get("/api/compliance-score/list")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 评分列表接口正常，共 {len(data)} 条记录")
+
+    response = client.get("/api/compliance-score/list?grade=D&only_latest=true")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 按等级筛选评分正常，不合格机构共 {len(data)} 家")
+
+    response = client.get("/api/compliance-score/grade-distribution")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 合规等级分布接口正常")
+    for d in data:
+        if d['count'] > 0:
+            print(f"    - {d['grade_name']}({d['grade']}): {d['count']}家 ({d['percentage']}%)")
+
+    response = client.post("/api/compliance-score/batch-calculate?generate_plans=true")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 批量评分接口正常: 共 {data['total_institutions']} 家, 成功 {data['scored_count']} 家")
+
+
+def test_supervision_plans():
+    response = client.get("/api/compliance-score/plans")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 监管计划列表接口正常，共 {len(data)} 个计划")
+    if data:
+        for plan in data[:3]:
+            print(f"    - {plan['plan_title']}: {plan['planned_date']}, 优先级: {plan['priority']}, 状态: {plan['status']}")
+
+    plan_id = data[0]['id'] if data else None
+    if plan_id:
+        response = client.get(f"/api/compliance-score/plans/{plan_id}")
+        assert response.status_code == 200
+        print(f"✓ 监管计划详情接口正常")
+
+        response = client.put(
+            f"/api/compliance-score/plans/{plan_id}",
+            json={"status": "进行中", "inspector": "测试稽查员"}
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "进行中"
+        print(f"✓ 监管计划更新接口正常")
+
+    response = client.get("/api/compliance-score/plans?status=待执行&priority=高")
+    assert response.status_code == 200
+    data = response.json()
+    print(f"✓ 按状态和优先级筛选计划正常，共 {len(data)} 个高风险待执行计划")
+
+    scores = client.get("/api/compliance-score/list?grade=D&only_latest=true").json()
+    if scores:
+        score_id = scores[0]['id']
+        response = client.post(
+            f"/api/compliance-score/plans/generate/{score_id}?plan_count=2"
+        )
+        assert response.status_code == 200
+        data = response.json()
+        print(f"✓ 为评分记录生成计划正常，生成 {data['plans_created']} 个计划")
 
 
 def run_all_tests():
@@ -173,6 +277,8 @@ def run_all_tests():
         test_compliance,
         test_clues,
         test_stats,
+        test_compliance_score,
+        test_supervision_plans,
     ]
 
     passed = 0

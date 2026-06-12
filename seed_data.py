@@ -12,7 +12,14 @@ from app.models import (
     InstitutionAuthorizedProcedure, PractitionerAuthorizedProcedure,
     ActualProcedureRecord,
     ViolationClue, ClueType, ClueStatus, CluePriority,
-    InspectionRecord
+    InspectionRecord,
+    ComplianceScore, SupervisionPlan, ComplianceGrade,
+    ScoreItem, InspectionFrequency, PlanStatus
+)
+
+from app.routers.compliance_score import (
+    calculate_compliance_score, save_compliance_score,
+    generate_inspection_plans
 )
 
 
@@ -707,6 +714,25 @@ def seed_data():
         db.flush()
         print(f"已创建 {len(inspections)} 条核查记录")
 
+        print("\n开始生成机构合规评分种子数据...")
+        compliance_scores = []
+        supervision_plans_count = 0
+
+        for inst in db_institutions:
+            try:
+                result = calculate_compliance_score(inst.id, db)
+                score_record = save_compliance_score(result, db, "初始化种子数据")
+                plans = generate_inspection_plans(score_record, db)
+                compliance_scores.append(score_record)
+                supervision_plans_count += len(plans)
+                print(f"  {inst.name}: {result.total_score}分 ({result.grade.value}级), 生成 {len(plans)} 个检查计划")
+            except Exception as e:
+                print(f"  {inst.name}: 评分生成失败 - {e}")
+                continue
+
+        print(f"\n已生成 {len(compliance_scores)} 条机构合规评分记录")
+        print(f"已生成 {supervision_plans_count} 条监管检查计划")
+
         db.commit()
         print("\n数据初始化完成！")
         print(f"  机构数量: {len(db_institutions)}")
@@ -715,6 +741,24 @@ def seed_data():
         print(f"  实际记录: {len(actual_records)} (其中超范围 {sum(1 for r in actual_records if any(x in r['remark'] for x in ['无', '过期', '超范围', '未']))} 条)")
         print(f"  违规线索: {len(db_clues)}")
         print(f"  核查记录: {len(inspections)}")
+        print(f"  合规评分记录: {len(compliance_scores)}")
+        print(f"  监管检查计划: {supervision_plans_count}")
+        print("\n机构合规评分详情:")
+        grade_names = {
+            ComplianceGrade.EXCELLENT: "优秀(A)",
+            ComplianceGrade.GOOD: "良好(B)",
+            ComplianceGrade.FAIR: "合格(C)",
+            ComplianceGrade.POOR: "不合格(D)",
+        }
+        for cs in compliance_scores:
+            inst = db.query(Institution).filter(Institution.id == cs.institution_id).first()
+            freq_names = {
+                InspectionFrequency.QUARTERLY: "每季度一次",
+                InspectionFrequency.BIANNUAL: "每半年一次",
+                InspectionFrequency.ANNUAL: "每年一次",
+                InspectionFrequency.EXTENDED: "每两年一次",
+            }
+            print(f"  {inst.name if inst else '未知'}: {cs.total_score}分 - {grade_names.get(cs.grade, '未知')}, 检查频率: {freq_names.get(cs.inspection_frequency, '未知')}")
 
     except Exception as e:
         db.rollback()

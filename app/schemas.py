@@ -3,7 +3,8 @@ from datetime import date, datetime
 from typing import Optional, List
 from .models import (
     InstitutionType, ProcedureCategory, SurgeryLevel,
-    QualificationType, ClueType, ClueStatus, CluePriority
+    QualificationType, ClueType, ClueStatus, CluePriority,
+    ComplianceGrade, ScoreItem, InspectionFrequency, PlanStatus
 )
 
 
@@ -340,3 +341,144 @@ class ProblemInstitution(BaseModel):
     over_range_count: int
     unlicensed_ratio: float
     risk_level: str
+
+
+class ScoreDeduction(BaseModel):
+    item: ScoreItem
+    max_score: float
+    actual_score: float
+    deduction: float
+    reason: str
+
+
+class ComplianceScoreBase(BaseModel):
+    institution_id: int
+    remark: Optional[str] = None
+
+
+class ComplianceScoreCreate(ComplianceScoreBase):
+    pass
+
+
+class ComplianceScoreUpdate(BaseModel):
+    remark: Optional[str] = None
+
+
+class ComplianceScore(ComplianceScoreBase):
+    id: int
+    total_score: float
+    grade: ComplianceGrade
+    license_valid_score: float
+    license_complete_score: float
+    no_over_range_score: float
+    all_staff_licensed_score: float
+    no_quick_training_score: float
+    no_false_advertisement_score: float
+    no_verified_violation_score: float
+    deduction_details: Optional[str] = None
+    inspection_frequency: InspectionFrequency
+    scored_at: datetime
+    scoring_period: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class ComplianceScoreDetail(ComplianceScore):
+    institution: Optional[Institution] = None
+    deduction_list: Optional[List[ScoreDeduction]] = None
+
+
+class SupervisionPlanBase(BaseModel):
+    plan_title: str
+    plan_content: str
+    planned_date: date
+    inspector: Optional[str] = None
+    focus_areas: Optional[str] = None
+
+
+class SupervisionPlanCreate(SupervisionPlanBase):
+    compliance_score_id: int
+    institution_id: int
+    priority: Optional[CluePriority] = CluePriority.MEDIUM
+
+
+class SupervisionPlanUpdate(BaseModel):
+    plan_title: Optional[str] = None
+    plan_content: Optional[str] = None
+    planned_date: Optional[date] = None
+    inspector: Optional[str] = None
+    status: Optional[PlanStatus] = None
+    priority: Optional[CluePriority] = None
+    focus_areas: Optional[str] = None
+    actual_inspection_date: Optional[date] = None
+    result: Optional[str] = None
+
+
+class SupervisionPlan(SupervisionPlanBase):
+    id: int
+    compliance_score_id: int
+    institution_id: int
+    status: PlanStatus
+    priority: CluePriority
+    actual_inspection_date: Optional[date] = None
+    result: Optional[str] = None
+    created_at: datetime
+    updated_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class SupervisionPlanDetail(SupervisionPlan):
+    institution: Optional[Institution] = None
+    compliance_score: Optional[ComplianceScore] = None
+
+
+class ScoreCalculationResult(BaseModel):
+    institution_id: int
+    institution_name: str
+    total_score: float
+    grade: ComplianceGrade
+    inspection_frequency: InspectionFrequency
+    deductions: List[ScoreDeduction]
+
+
+class BatchScoreResult(BaseModel):
+    total_institutions: int
+    scored_count: int
+    skipped_count: int
+    results: List[ScoreCalculationResult]
+
+
+class PlanGenerationResult(BaseModel):
+    institution_id: int
+    institution_name: str
+    grade: ComplianceGrade
+    plans_created: int
+    plans: List[SupervisionPlan]
+
+
+class StatsByComplianceGrade(BaseModel):
+    grade: ComplianceGrade
+    institution_count: int
+    avg_score: float
+    total_verified_violations: int
+    total_over_range_count: int
+    avg_unlicensed_ratio: float
+
+
+class StatsByInstitutionWithGrade(StatsByInstitution):
+    compliance_grade: Optional[ComplianceGrade] = None
+    compliance_score: Optional[float] = None
+    inspection_frequency: Optional[InspectionFrequency] = None
+
+
+class ComplianceGradeDistribution(BaseModel):
+    grade: ComplianceGrade
+    grade_name: str
+    count: int
+    percentage: float
+    score_range: str
