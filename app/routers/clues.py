@@ -6,7 +6,7 @@ from datetime import datetime
 from ..database import get_db
 from ..models import (
     ViolationClue, InspectionRecord, ClueType, ClueStatus, CluePriority,
-    Institution, Practitioner
+    Institution, Practitioner, Procedure
 )
 from .. import schemas
 
@@ -23,6 +23,10 @@ def create_clue(clue: schemas.ViolationClueCreate, db: Session = Depends(get_db)
         prac = db.query(Practitioner).filter(Practitioner.id == clue.practitioner_id).first()
         if not prac:
             raise HTTPException(status_code=404, detail="关联人员不存在")
+    if clue.procedure_id:
+        proc = db.query(Procedure).filter(Procedure.id == clue.procedure_id).first()
+        if not proc:
+            raise HTTPException(status_code=404, detail="关联项目不存在")
     db_clue = ViolationClue(**clue.model_dump())
     db.add(db_clue)
     db.commit()

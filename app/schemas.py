@@ -222,6 +222,7 @@ class ViolationClueBase(BaseModel):
     description: str
     institution_id: Optional[int] = None
     practitioner_id: Optional[int] = None
+    procedure_id: Optional[int] = None
     source: Optional[str] = None
     priority: CluePriority = CluePriority.MEDIUM
 
@@ -236,6 +237,7 @@ class ViolationClueUpdate(BaseModel):
     description: Optional[str] = None
     institution_id: Optional[int] = None
     practitioner_id: Optional[int] = None
+    procedure_id: Optional[int] = None
     source: Optional[str] = None
     priority: Optional[CluePriority] = None
     status: Optional[ClueStatus] = None

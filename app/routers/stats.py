@@ -114,7 +114,10 @@ def stats_by_category(db: Session = Depends(get_db)):
 
         over_range_ratio = round(over_range_count / total_actual, 4) if total_actual > 0 else 0.0
 
-        clue_count = db.query(ViolationClue).filter(
+        clue_count = db.query(ViolationClue).join(
+            Procedure, ViolationClue.procedure_id == Procedure.id
+        ).filter(
+            Procedure.category == category,
             ViolationClue.status == ClueStatus.VERIFIED
         ).count()
 

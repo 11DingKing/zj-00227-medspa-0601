@@ -202,6 +202,7 @@ class ViolationClue(Base):
     description = Column(Text, nullable=False)
     institution_id = Column(Integer, ForeignKey("institutions.id"))
     practitioner_id = Column(Integer, ForeignKey("practitioners.id"))
+    procedure_id = Column(Integer, ForeignKey("procedures.id"))
     source = Column(String(200))
     priority = Column(Enum(CluePriority), default=CluePriority.MEDIUM)
     status = Column(Enum(ClueStatus), default=ClueStatus.PENDING)
@@ -213,6 +214,7 @@ class ViolationClue(Base):
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
     institution = relationship("Institution", back_populates="clues")
+    procedure = relationship("Procedure")
     inspection_records = relationship("InspectionRecord", back_populates="clue", cascade="all, delete-orphan")
 
 
